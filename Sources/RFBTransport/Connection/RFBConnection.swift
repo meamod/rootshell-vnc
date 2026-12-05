@@ -1,8 +1,20 @@
 import Foundation
 import RFBProtocol
 
+/// Which kind of key ``VNCCertificateValidationRequest/serverPublicKey`` is.
+public enum VNCServerKeyKind: String, Sendable, Equatable {
+    /// RSA-AES (security types 5 and 129): a 32-bit length in bits, then the
+    /// modulus and the exponent.
+    case rsaAES
+    /// Apple's Mac sign-in (security type 33): the DER-encoded RSA public key the
+    /// Mac encrypts the credentials to. A Mac keeps it between connections, so it
+    /// can be remembered like an SSH host key; without checking it, anything that
+    /// answers as a Mac receives the password.
+    case appleSignIn
+}
+
 /// Certificate details supplied when platform trust rejects a VeNCrypt peer,
-/// or the server's RSA key during an RSA-AES handshake.
+/// or the server's RSA key during an RSA-AES or Mac sign-in handshake.
 public struct VNCCertificateValidationRequest: Sendable {
     public let host: String
     public let port: UInt16
@@ -13,13 +25,16 @@ public struct VNCCertificateValidationRequest: Sendable {
     /// long). There is no certificate, so the key itself is what a client
     /// remembers or shows as a fingerprint. Nil for VeNCrypt.
     public let serverPublicKey: Data?
+    /// What `serverPublicKey` is; nil for VeNCrypt.
+    public let serverKeyKind: VNCServerKeyKind?
 
     public init(host: String, port: UInt16, certificateChainDER: [Data],
-                serverPublicKey: Data? = nil) {
+                serverPublicKey: Data? = nil, serverKeyKind: VNCServerKeyKind? = nil) {
         self.host = host
         self.port = port
         self.certificateChainDER = certificateChainDER
         self.serverPublicKey = serverPublicKey
+        self.serverKeyKind = serverPublicKey == nil ? nil : (serverKeyKind ?? .rsaAES)
     }
 }
 

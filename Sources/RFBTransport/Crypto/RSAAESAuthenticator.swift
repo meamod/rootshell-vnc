@@ -68,7 +68,7 @@ public struct RSAAESAuthenticator: Authenticator, Sendable {
         if let serverKeyValidationHandler {
             let request = VNCCertificateValidationRequest(
                 host: host, port: port, certificateChainDER: [],
-                serverPublicKey: serverKeyWire)
+                serverPublicKey: serverKeyWire, serverKeyKind: .rsaAES)
             if await serverKeyValidationHandler(request) == .reject {
                 throw VNCProtocolError.authenticationFailed("The server's key was not trusted")
             }

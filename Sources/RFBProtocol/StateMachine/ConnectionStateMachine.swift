@@ -273,7 +273,7 @@ public struct ConnectionStateMachine: Sendable {
         // A diagnostic override must never downgrade an explicitly encrypted
         // session. Handle this policy before consulting process state.
         if securityPolicy == .requireEncryption {
-            return Self.encryptedChoice(from: types)
+            return encryptedChoice(from: types)
         }
 
         if let forced = ProcessInfo.processInfo.environment["ROOTSHELL_VNC_SECURITY_TYPE"] {
@@ -309,7 +309,7 @@ public struct ConnectionStateMachine: Sendable {
             return types.contains(.appleSRP) ? .appleSRP : nil
         case .requireEncryption:
             // Handled before diagnostic overrides above.
-            return Self.encryptedChoice(from: types)
+            return encryptedChoice(from: types)
         case .automatic:
             if negotiatedVersion?.isApple == true, hasUsername {
                 if types.contains(.macAuthentication) { return .macAuthentication }
@@ -337,8 +337,17 @@ public struct ConnectionStateMachine: Sendable {
     }
 
     /// Types that encrypt the whole session: RSA-AES first (it needs no
-    /// certificate), then VeNCrypt.
-    private static func encryptedChoice(from types: [SecurityType]) -> SecurityType? {
+    /// certificate), then VeNCrypt. A Mac signed in to with a user name may also
+    /// use its own sign-in (type 33, whose RSA key the client can check) or Apple
+    /// SRP (type 36, which never gives the server the password); the Mac then
+    /// encrypts the session. Apple's Diffie-Hellman sign-in (type 30) is never
+    /// chosen here: it has no key to check, so it hands the password to whatever
+    /// answers as a Mac.
+    private func encryptedChoice(from types: [SecurityType]) -> SecurityType? {
+        if negotiatedVersion?.isApple == true, hasUsername {
+            if types.contains(.macAuthentication) { return .macAuthentication }
+            if types.contains(.appleSRP) { return .appleSRP }
+        }
         if let rsaAES = SecurityType.encryptingRSAAES.first(where: types.contains) {
             return rsaAES
         }
@@ -359,6 +368,10 @@ public struct ConnectionStateMachine: Sendable {
     private func securityTypeIsAllowed(_ type: SecurityType) -> Bool {
         switch securityPolicy {
         case .requireEncryption:
+            if negotiatedVersion?.isApple == true, hasUsername,
+               type == .macAuthentication || type == .appleSRP {
+                return true
+            }
             return type == .vencrypt || SecurityType.encryptingRSAAES.contains(type)
         case .none:
             return type == .none

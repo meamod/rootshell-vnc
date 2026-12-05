@@ -2153,7 +2153,10 @@ public actor TransportSession {
         case .macAuthentication:
             var macAuth = MacAuthenticator(
                 username: username ?? "user",
-                password: password
+                password: password,
+                host: tlsIdentityHost,
+                port: port,
+                serverKeyValidationHandler: certificateValidationHandler
             )
             macAuth.securityTypeAlreadySent = securityTypeSentSeparately
             authenticator = macAuth

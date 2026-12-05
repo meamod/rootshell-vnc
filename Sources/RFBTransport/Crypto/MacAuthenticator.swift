@@ -29,15 +29,24 @@ public struct MacAuthenticator: Authenticator, Sendable {
 
     private let username: String
     private let password: String
+    private let host: String
+    private let port: UInt16
+    /// Asked about the Mac's RSA key before any credentials are sent; a rejection
+    /// ends the handshake. Nil sends them to whatever key the server offers.
+    private let serverKeyValidationHandler: VNCCertificateValidationHandler?
     private let log = VNCLogger(category: "MacAuth")
 
     /// The capabilities string advertised in the DH exchange.
     private static let capabilitiesString =
         "mda=SHA-512,replay_detection,conf+int=ChaCha20-Poly1305,kdf=SALTED-SHA512-PBKDF2"
 
-    public init(username: String, password: String) {
+    public init(username: String, password: String, host: String = "", port: UInt16 = 0,
+                serverKeyValidationHandler: VNCCertificateValidationHandler? = nil) {
         self.username = username
         self.password = password
+        self.host = host
+        self.port = port
+        self.serverKeyValidationHandler = serverKeyValidationHandler
     }
 
     /// Whether the security type byte has already been sent by the caller.
@@ -47,7 +56,15 @@ public struct MacAuthenticator: Authenticator, Sendable {
     public func authenticate(connection: any RFBConnection) async throws -> AuthenticationResult {
         log.info("Starting Mac Authentication (Type 33)")
 
-        let rsaKey = try await requestRSAKey(connection: connection)
+        let (rsaKey, keyDER) = try await requestRSAKey(connection: connection)
+        if let serverKeyValidationHandler {
+            let request = VNCCertificateValidationRequest(
+                host: host, port: port, certificateChainDER: [],
+                serverPublicKey: keyDER, serverKeyKind: .appleSignIn)
+            if await serverKeyValidationHandler(request) == .reject {
+                throw VNCProtocolError.authenticationFailed("The Mac's sign-in key was not trusted")
+            }
+        }
         if ProcessInfo.processInfo.environment["ROOTSHELL_VNC_TYPE33_DH"] == "1" {
             return try await authenticateDHMode(connection: connection, rsaKey: rsaKey)
         }
@@ -160,7 +177,7 @@ public struct MacAuthenticator: Authenticator, Sendable {
 
     // MARK: - Phase 1: RSA Key Exchange
 
-    private func requestRSAKey(connection: any RFBConnection) async throws -> RSAPublicKey {
+    private func requestRSAKey(connection: any RFBConnection) async throws -> (RSAPublicKey, Data) {
         // Step 1: Send RSA1 capability request
         // The security type byte (0x21) and the RSA1 request MUST be in the same
         // TCP segment — the macOS server reads them as one unit.
@@ -211,7 +228,7 @@ public struct MacAuthenticator: Authenticator, Sendable {
 
         let rsaKey = try RSAPublicKey(derData: Data(derKeyData))
         log.info("Loaded server RSA public key (\(rsaKey.blockSize * 8) bits)")
-        return rsaKey
+        return (rsaKey, Data(derKeyData))
     }
 
     private func generateAESKey() throws -> Data {

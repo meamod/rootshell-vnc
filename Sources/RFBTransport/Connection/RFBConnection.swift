@@ -1,16 +1,25 @@
 import Foundation
 import RFBProtocol
 
-/// Certificate details supplied when platform trust rejects a VeNCrypt peer.
+/// Certificate details supplied when platform trust rejects a VeNCrypt peer,
+/// or the server's RSA key during an RSA-AES handshake.
 public struct VNCCertificateValidationRequest: Sendable {
     public let host: String
     public let port: UInt16
+    /// The VeNCrypt certificate chain, leaf first. Empty for RSA-AES.
     public let certificateChainDER: [Data]
+    /// RSA-AES: the server's public key exactly as it was sent (a 32-bit key
+    /// length in bits, then the modulus and the exponent, each that many bits
+    /// long). There is no certificate, so the key itself is what a client
+    /// remembers or shows as a fingerprint. Nil for VeNCrypt.
+    public let serverPublicKey: Data?
 
-    public init(host: String, port: UInt16, certificateChainDER: [Data]) {
+    public init(host: String, port: UInt16, certificateChainDER: [Data],
+                serverPublicKey: Data? = nil) {
         self.host = host
         self.port = port
         self.certificateChainDER = certificateChainDER
+        self.serverPublicKey = serverPublicKey
     }
 }
 

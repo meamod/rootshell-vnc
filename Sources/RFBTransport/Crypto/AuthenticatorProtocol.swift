@@ -7,8 +7,28 @@ public struct AuthenticationResult: Sendable, Equatable {
     /// control stream when the server enables it.
     public let appleSessionKey: Data?
 
-    public init(appleSessionKey: Data? = nil) {
+    /// RSA-AES: the connection that encrypts everything from here on,
+    /// SecurityResult included. The session reads and writes through it in
+    /// place of the original connection.
+    public let encryptedConnection: (any RFBConnection)?
+
+    /// The AES key length of ``encryptedConnection`` in bits.
+    public let encryptedConnectionKeyBits: Int?
+
+    public init(
+        appleSessionKey: Data? = nil,
+        encryptedConnection: (any RFBConnection)? = nil,
+        encryptedConnectionKeyBits: Int? = nil
+    ) {
         self.appleSessionKey = appleSessionKey
+        self.encryptedConnection = encryptedConnection
+        self.encryptedConnectionKeyBits = encryptedConnectionKeyBits
+    }
+
+    public static func == (lhs: AuthenticationResult, rhs: AuthenticationResult) -> Bool {
+        lhs.appleSessionKey == rhs.appleSessionKey
+            && (lhs.encryptedConnection == nil) == (rhs.encryptedConnection == nil)
+            && lhs.encryptedConnectionKeyBits == rhs.encryptedConnectionKeyBits
     }
 }
 

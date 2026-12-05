@@ -15,6 +15,9 @@ public enum VNCContentEncryption: Sendable, Equatable {
     /// `cipherMode`/`keyLength` mirror the server's EncryptionInfo record
     /// when one has arrived.
     case appleComCryption(cipherMode: UInt32?, keyLength: UInt32?, mediaSRTP: Bool)
+    /// RSA-AES: RSA key exchange, then every message AES-EAX encrypted with a
+    /// `keyLength`-bit key.
+    case rsaAES(keyLength: Int)
     /// Content is not encrypted by the RFB layer (authentication, if any,
     /// protected only the credential exchange).
     case none

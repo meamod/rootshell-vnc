@@ -282,7 +282,10 @@ final class SecurityTypeTests: XCTestCase {
         XCTAssertEqual(SecurityType.vencrypt.negotiationPriority, 4)
         // SRP not yet implemented (client-speaks-first protocol)
         XCTAssertNil(SecurityType.srp.negotiationPriority)
-        XCTAssertNil(SecurityType.tight.negotiationPriority)
+        XCTAssertEqual(SecurityType.tight.negotiationPriority, 1)
+        XCTAssertEqual(SecurityType.rsaAES.negotiationPriority, 5)
+        XCTAssertEqual(SecurityType.rsaAES256.negotiationPriority, 6)
+        XCTAssertNil(SecurityType.rsaAESUnencrypted.negotiationPriority)
         XCTAssertEqual(SecurityType.appleSRP.negotiationPriority, 2)
         XCTAssertNil(SecurityType.unknown(99).negotiationPriority)
     }
@@ -1570,6 +1573,45 @@ final class ConnectionStateMachineTests: XCTestCase {
         XCTAssertEqual(actions.count, 1)
         guard case .sendSecurityType(.vencrypt) = actions.first else {
             return XCTFail("Expected VeNCrypt")
+        }
+    }
+
+    func testRequireEncryptionPrefersRSAAES256() {
+        var sm = ConnectionStateMachine(securityPolicy: .requireEncryption)
+        _ = sm.handle(event: .connected)
+        _ = sm.handle(event: .receivedProtocolVersion(.v3_8))
+        _ = sm.handle(event: .receivedSecurityTypes([
+            .vncAuthentication, .vencrypt, .rsaAES, .rsaAESUnencrypted, .rsaAES256,
+        ]))
+        XCTAssertEqual(sm.selectedSecurityType, .rsaAES256)
+    }
+
+    func testRequireEncryptionRefusesSignInOnlyRSAAES() {
+        var sm = ConnectionStateMachine(securityPolicy: .requireEncryption)
+        _ = sm.handle(event: .connected)
+        _ = sm.handle(event: .receivedProtocolVersion(.v3_8))
+        _ = sm.handle(event: .receivedSecurityTypes([
+            .vncAuthentication, .rsaAESUnencrypted, .rsaAES256Unencrypted,
+        ]))
+        XCTAssertNil(sm.selectedSecurityType)
+    }
+
+    func testAutomaticPrefersRSAAESOverVNCPassword() {
+        var sm = ConnectionStateMachine()
+        _ = sm.handle(event: .connected)
+        _ = sm.handle(event: .receivedProtocolVersion(.v3_8))
+        _ = sm.handle(event: .receivedSecurityTypes([.vncAuthentication, .vencrypt, .rsaAES]))
+        XCTAssertEqual(sm.selectedSecurityType, .rsaAES)
+    }
+
+    func testRSAAESWireValues() {
+        let pairs: [(SecurityType, UInt8)] = [
+            (.rsaAES, 5), (.rsaAESUnencrypted, 6), (.rsaAESTwoStep, 13),
+            (.rsaAES256, 129), (.rsaAES256Unencrypted, 130), (.rsaAES256TwoStep, 133),
+        ]
+        for (type, raw) in pairs {
+            XCTAssertEqual(type.rawValue, raw)
+            XCTAssertEqual(SecurityType(rawValue: raw), type)
         }
     }
 

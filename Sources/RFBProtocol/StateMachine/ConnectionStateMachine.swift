@@ -122,7 +122,8 @@ public struct ConnectionStateMachine: Sendable {
                 let error = VNCProtocolError.authenticationFailed(
                     requiresUsername(types)
                         ? "This server requires a user name and password"
-                        : "The server does not offer the requested security method")
+                        : "The server does not offer the requested security method "
+                            + "(it offers \(types.map(\.wireDescription).joined(separator: ", ")))")
                 state = .failed(error)
                 return [.reportError(error)]
             }
@@ -272,7 +273,7 @@ public struct ConnectionStateMachine: Sendable {
         // A diagnostic override must never downgrade an explicitly encrypted
         // session. Handle this policy before consulting process state.
         if securityPolicy == .requireEncryption {
-            return types.contains(.vencrypt) ? .vencrypt : nil
+            return Self.encryptedChoice(from: types)
         }
 
         if let forced = ProcessInfo.processInfo.environment["ROOTSHELL_VNC_SECURITY_TYPE"] {
@@ -308,12 +309,18 @@ public struct ConnectionStateMachine: Sendable {
             return types.contains(.appleSRP) ? .appleSRP : nil
         case .requireEncryption:
             // Handled before diagnostic overrides above.
-            return types.contains(.vencrypt) ? .vencrypt : nil
+            return Self.encryptedChoice(from: types)
         case .automatic:
             if negotiatedVersion?.isApple == true, hasUsername {
                 if types.contains(.macAuthentication) { return .macAuthentication }
                 if types.contains(.apple30) { return .apple30 }
                 if types.contains(.appleSRP) { return .appleSRP }
+            }
+            // RSA-AES encrypts the whole session with no certificate to
+            // manage, so it wins over a plain VNC password where offered
+            // (TigerVNC 1.13 and later, wayvnc).
+            if let rsaAES = SecurityType.encryptingRSAAES.first(where: types.contains) {
+                return rsaAES
             }
             // TigerVNC commonly offers anonymous TLSVnc alongside VncAuth.
             // NIOSSL cannot negotiate anonymous cipher suites, so take the
@@ -321,9 +328,21 @@ public struct ConnectionStateMachine: Sendable {
             // only servers (including secured wayvnc) still select VeNCrypt.
             if types.contains(.vncAuthentication) { return .vncAuthentication }
             if types.contains(.vencrypt) { return .vencrypt }
+            // TightVNC servers often offer only their own type, which wraps
+            // None or the VNC password.
+            if types.contains(.tight) { return .tight }
             if types.contains(.none) { return SecurityType.none }
             return nil
         }
+    }
+
+    /// Types that encrypt the whole session: RSA-AES first (it needs no
+    /// certificate), then VeNCrypt.
+    private static func encryptedChoice(from types: [SecurityType]) -> SecurityType? {
+        if let rsaAES = SecurityType.encryptingRSAAES.first(where: types.contains) {
+            return rsaAES
+        }
+        return types.contains(.vencrypt) ? .vencrypt : nil
     }
 
     /// Automatic selection skipped Apple types only because no username was set.
@@ -340,7 +359,7 @@ public struct ConnectionStateMachine: Sendable {
     private func securityTypeIsAllowed(_ type: SecurityType) -> Bool {
         switch securityPolicy {
         case .requireEncryption:
-            return type == .vencrypt
+            return type == .vencrypt || SecurityType.encryptingRSAAES.contains(type)
         case .none:
             return type == .none
         case .vncAuthentication:
@@ -353,7 +372,8 @@ public struct ConnectionStateMachine: Sendable {
             return type == .appleSRP
         case .automatic:
             switch type {
-            case .none, .vncAuthentication, .vencrypt, .apple30, .macAuthentication, .appleSRP:
+            case .none, .vncAuthentication, .vencrypt, .apple30, .macAuthentication, .appleSRP,
+                 .rsaAES, .rsaAES256, .tight:
                 return true
             default:
                 return false

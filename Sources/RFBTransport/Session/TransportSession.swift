@@ -363,7 +363,13 @@ public actor TransportSession {
 
     // MARK: - Properties
 
-    private let tcp: any RFBConnection
+    /// The connection the session dials.
+    private let baseConnection: any RFBConnection
+    /// What the session reads and writes: `baseConnection`, or after an
+    /// RSA-AES sign-in the connection that encrypts it.
+    private var tcp: any RFBConnection
+    /// AES key length of an RSA-AES session, in bits.
+    private var rsaAESKeyBits: Int?
     /// Whether the connection was injected by the host instead of the default
     /// direct TCP path. Apple's High Performance media mode needs UDP
     /// reachability and is refused over a custom transport without a datagram path.
@@ -994,7 +1000,8 @@ public actor TransportSession {
             && environment["ROOTSHELL_VNC_DISABLE_RATE_CONTROL"] != "1"
         self.usesCustomTransport = connection != nil
         self.datagramProvider = datagramProvider
-        self.tcp = connection ?? TCPConnection(host: host, port: port)
+        self.baseConnection = connection ?? TCPConnection(host: host, port: port)
+        self.tcp = baseConnection
         // Suppress the cursor shape encodings once, here, before anything is
         // derived from the list. `preferredEncodings` is caller-supplied and
         // the default list carries the portable shapes, so a host that builds
@@ -1088,6 +1095,8 @@ public actor TransportSession {
         unacknowledgedUpdateBytes = 0
         pendingAsyncStreamFramebufferUpdates = 0
         appleEncryptedInputCipher = nil
+        tcp = baseConnection
+        rsaAESKeyBits = nil
         await tcp.setDisconnectHandler { [weak self] error in
             Task { await self?.handleUnexpectedTCPDisconnect(error) }
         }
@@ -1540,6 +1549,8 @@ public actor TransportSession {
         let contentEncryption: VNCContentEncryption
         if stateMachine.selectedSecurityType == .vencrypt {
             contentEncryption = .tlsX509
+        } else if let rsaAESKeyBits {
+            contentEncryption = .rsaAES(keyLength: rsaAESKeyBits)
         } else if standardStreamChannel != nil {
             contentEncryption = .appleComCryption(
                 cipherMode: nil, keyLength: 128, mediaSRTP: false)
@@ -2154,6 +2165,17 @@ public actor TransportSession {
                 password: password,
                 certificateValidationHandler: certificateValidationHandler
             )
+        case .tight:
+            authenticator = TightAuthenticator(password: password)
+        case .rsaAES, .rsaAES256:
+            authenticator = RSAAESAuthenticator(
+                keyLength: securityType.rsaAESKeyLength ?? 16,
+                host: tlsIdentityHost,
+                port: port,
+                username: username,
+                password: password,
+                serverKeyValidationHandler: certificateValidationHandler
+            )
         case .srp:
             authenticator = SRPAuthenticator(
                 username: username ?? "user",
@@ -2174,6 +2196,10 @@ public actor TransportSession {
 
         let authResult = try await authenticator.authenticate(connection: tcp)
         appleSessionKey = authResult.appleSessionKey
+        if let encrypted = authResult.encryptedConnection {
+            tcp = encrypted
+            rsaAESKeyBits = authResult.encryptedConnectionKeyBits
+        }
         log.info("Authentication completed for \(securityType)")
     }
 
@@ -2218,6 +2244,20 @@ public actor TransportSession {
         log.debug("Sent ClientInit flags=0x\(String(flags, radix: 16))")
     }
 
+    /// After a Tight sign-in, ServerInit is followed by the server's message
+    /// and encoding capabilities: three 16-bit counts, padding, then a
+    /// 16-byte record for each. Nothing here uses them.
+    private func skipTightInteractionCapabilities() async throws {
+        var reader = MessageReader(data: try await readControlChannel(exactly: 8))
+        let serverMessages = Int(try reader.readUInt16())
+        let clientMessages = Int(try reader.readUInt16())
+        let encodings = Int(try reader.readUInt16())
+        let records = (serverMessages + clientMessages + encodings) * 16
+        if records > 0 { _ = try await readControlChannel(exactly: records) }
+        log.info("Tight capabilities: \(serverMessages) server messages, "
+            + "\(clientMessages) client messages, \(encodings) encodings")
+    }
+
     private func readServerInit() async throws {
         // Read the fixed-size portion: width(2) + height(2) + pixelFormat(16) + nameLength(4) = 24
         log.info("Reading ServerInit (\(ServerInit.minWireSize) bytes)...")
@@ -2234,6 +2274,9 @@ public actor TransportSession {
                 Int(nameLen), limit: Self.maxTextFieldBytes, context: "ServerInit name")
         }
         let serverInitNameField = try await readControlChannel(exactly: Int(nameLen))
+        if stateMachine.selectedSecurityType == .tight {
+            try await skipTightInteractionCapabilities()
+        }
         var nameData = serverInitNameField
         if stateMachine.negotiatedVersion?.isApple == true,
            let capabilities = AppleServerCapabilities(

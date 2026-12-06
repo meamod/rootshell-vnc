@@ -41,12 +41,13 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/attaswift/BigInt.git", from: "5.3.0"),
-        // Already used and resolved by the host application. RFBTransport
+        // Usually also used by the host application, which resolves them; minimum
+        // versions let it take newer releases (TLS fixes in particular). RFBTransport
         // consumes these products directly for VeNCrypt STARTTLS rather than
         // introducing a second TLS/crypto implementation.
-        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.95.0"),
-        .package(url: "https://github.com/apple/swift-nio-ssl.git", exact: "2.36.0"),
-        .package(url: "https://github.com/apple/swift-nio-transport-services.git", exact: "1.26.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.95.0"),
+        .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.36.0"),
+        .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.26.0"),
     ],
     targets: [
         // MARK: - RFBProtocol (pure types, parsing, state machine — Foundation only)
